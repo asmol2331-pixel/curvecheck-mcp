@@ -14,12 +14,14 @@
  *                          when omitted, curvecheck_token_risk falls back to keyless /api/check/{mint}).
  *   CURVECHECK_BASE_URL - Defaults to https://curvecheck.net
  */
+import fs from "node:fs";
 import readline from "node:readline";
+import { fileURLToPath } from "node:url";
 
 const BASE_URL = (process.env.CURVECHECK_BASE_URL || "https://curvecheck.net").replace(/\/+$/, "");
 const API_KEY = (process.env.CURVECHECK_API_KEY || "").trim();
 const MINT_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
-const SERVER_INFO = { name: "curvecheck-mcp", version: "0.1.0" };
+const SERVER_INFO = { name: "curvecheck-mcp", version: "0.1.1" };
 const PROTOCOL_VERSION = "2024-11-05";
 
 export const TOOLS = [
@@ -185,7 +187,16 @@ export async function handleRpc(msg, fetcher = fetchJson) {
   };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+function isDirectRun() {
+  if (!process.argv[1]) return false;
+  try {
+    return fs.realpathSync(fileURLToPath(import.meta.url)) === fs.realpathSync(process.argv[1]);
+  } catch {
+    return import.meta.url === `file://${process.argv[1]}`;
+  }
+}
+
+if (isDirectRun()) {
   const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
   rl.on("line", async (line) => {
     const trimmed = line.trim();

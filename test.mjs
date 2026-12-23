@@ -1,4 +1,8 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { handleRpc, TOOLS } from "./bin/curvecheck-mcp.mjs";
 
 const SAMPLE_MINT = "So11111111111111111111111111111111111111112";
@@ -35,4 +39,21 @@ const parsed = JSON.parse(good.result.content[0].text);
 assert.equal(parsed.risk.status, "LOW_RISK");
 assert.ok(parsed.url.includes(SAMPLE_MINT));
 
-console.log("curvecheck-mcp offline tests PASSED (4/4)");
+// Regression test: running via an npx-style symlink must start stdio JSON-RPC loop
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "curvecheck-mcp-test-"));
+try {
+  const linkPath = path.join(tmpDir, "curvecheck-mcp");
+  fs.symlinkSync(path.resolve("./bin/curvecheck-mcp.mjs"), linkPath);
+  const out = execFileSync(process.execPath, [linkPath], {
+    input: '{"jsonrpc":"2.0","id":1,"method":"initialize"}\n{"jsonrpc":"2.0","id":2,"method":"tools/list"}\n',
+    encoding: "utf8",
+  });
+  const lines = out.trim().split("\n").map((l) => JSON.parse(l));
+  assert.equal(lines.length, 2);
+  assert.equal(lines[0].result.serverInfo.version, "0.1.1");
+  assert.equal(lines[1].result.tools.length, TOOLS.length);
+} finally {
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+}
+
+console.log("curvecheck-mcp offline tests PASSED (5/5)");
