@@ -42,4 +42,6 @@ Full API docs & OpenAPI 3.1.0 spec: `https://curvecheck.net/api` · `https://cur
 
 ## MCP Directory & Inspector
 
-You can browse `curvecheck-mcp` tools and test it online in the [Glama MCP Server Directory](https://glama.ai/mcp/servers) and [MCP Inspector](https://glama.ai/mcp/inspector).
+[![asmol2331-pixel/curvecheck-mcp MCP server](https://glama.ai/mcp/servers/asmol2331-pixel/curvecheck-mcp/badges/score.svg)](https://glama.ai/mcp/servers/asmol2331-pixel/curvecheck-mcp)
+
+You can browse `curvecheck-mcp` tools, check its inspection score, and test it online in the [Glama MCP Server Directory](https://glama.ai/mcp/servers/asmol2331-pixel/curvecheck-mcp) and [MCP Inspector](https://glama.ai/mcp/inspector).
