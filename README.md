@@ -39,3 +39,7 @@ Get a free Bearer API key at [https://curvecheck.net/account?tab=api](https://cu
 | `curvecheck_api_usage` | `GET /api/v1/usage` | Requires `CURVECHECK_API_KEY` |
 
 Full API docs & OpenAPI 3.1.0 spec: `https://curvecheck.net/api` · `https://curvecheck.net/api/v1/openapi.json`
+
+## MCP Directory & Inspector
+
+You can browse `curvecheck-mcp` tools and test it online in the [Glama MCP Server Directory](https://glama.ai/mcp/servers) and [MCP Inspector](https://glama.ai/mcp/inspector).
