@@ -19,7 +19,7 @@ Get a free Bearer API key at [https://curvecheck.net/account?tab=api](https://cu
   "mcpServers": {
     "curvecheck": {
       "command": "npx",
-      "args": ["-y", "github:asmol2331-pixel/curvecheck-mcp"],
+      "args": ["-y", "curvecheck-mcp"],
       "env": {
         "CURVECHECK_API_KEY": "cc_free_..."
       }
@@ -28,7 +28,7 @@ Get a free Bearer API key at [https://curvecheck.net/account?tab=api](https://cu
 }
 ```
 
-> Works immediately via GitHub (`github:asmol2331-pixel/curvecheck-mcp`) with Node.js >= 18 and zero external dependencies.
+> Zero external dependencies, requires Node.js >= 18. Also runnable directly from GitHub via `npx -y github:asmol2331-pixel/curvecheck-mcp`.
 
 ## Available Tools
 

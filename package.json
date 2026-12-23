@@ -4,7 +4,7 @@
   "description": "Zero-dependency Model Context Protocol (MCP) server for CurveCheck Solana token risk intelligence (scores, confidence, data coverage, and verified Risk Changes).",
   "type": "module",
   "bin": {
-    "curvecheck-mcp": "./bin/curvecheck-mcp.mjs"
+    "curvecheck-mcp": "bin/curvecheck-mcp.mjs"
   },
   "files": [
     "bin/",
@@ -27,7 +27,7 @@
   "homepage": "https://curvecheck.net/api",
   "repository": {
     "type": "git",
-    "url": "https://github.com/asmol2331-pixel/curvecheck-mcp.git"
+    "url": "git+https://github.com/asmol2331-pixel/curvecheck-mcp.git"
   },
   "bugs": {
     "url": "https://github.com/asmol2331-pixel/curvecheck-mcp/issues"
