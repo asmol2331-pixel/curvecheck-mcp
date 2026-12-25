@@ -1,5 +1,7 @@
 # curvecheck-mcp
 
+Listed in the Official MCP Registry as `io.github.asmol2331-pixel/curvecheck-mcp`.
+
 Zero-dependency **Model Context Protocol (MCP)** server for [CurveCheck](https://curvecheck.net) — explainable Solana & pump.fun token risk intelligence.
 
 ## Why CurveCheck for AI Agents?
@@ -39,6 +41,17 @@ Get a free Bearer API key at [https://curvecheck.net/account?tab=api](https://cu
 | `curvecheck_api_usage` | `GET /api/v1/usage` | Requires `CURVECHECK_API_KEY` |
 
 Full API docs & OpenAPI 3.1.0 spec: `https://curvecheck.net/api` · `https://curvecheck.net/api/v1/openapi.json`
+
+## CurveCheck APIs
+
+CurveCheck has two HTTP APIs:
+
+- **Public API (no key):** `GET https://curvecheck.net/api/check/{mint}` returns the free check as JSON.
+- **B2B API v1 (Bearer key):** `/api/v1/...` endpoints. Send the key as `Authorization: Bearer <key>` from server-side code. Keys are created at https://curvecheck.net/account?tab=api.
+
+`curvecheck_token_risk` uses the B2B endpoint when `CURVECHECK_API_KEY` is set and falls back to the public endpoint when it is not. `curvecheck_token_events` and `curvecheck_api_usage` need a key.
+
+Docs: https://curvecheck.net/api · OpenAPI: https://curvecheck.net/api/v1/openapi.json · Pricing: https://curvecheck.net/pricing
 
 ## MCP Directory & Inspector
 

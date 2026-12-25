@@ -1,6 +1,7 @@
 {
   "name": "curvecheck-mcp",
-  "version": "0.1.1",
+  "mcpName": "io.github.asmol2331-pixel/curvecheck-mcp",
+  "version": "0.1.2",
   "description": "Zero-dependency Model Context Protocol (MCP) server for CurveCheck Solana token risk intelligence (scores, confidence, data coverage, and verified Risk Changes).",
   "type": "module",
   "bin": {

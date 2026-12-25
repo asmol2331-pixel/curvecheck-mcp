@@ -21,7 +21,7 @@ import { fileURLToPath } from "node:url";
 const BASE_URL = (process.env.CURVECHECK_BASE_URL || "https://curvecheck.net").replace(/\/+$/, "");
 const API_KEY = (process.env.CURVECHECK_API_KEY || "").trim();
 const MINT_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
-const SERVER_INFO = { name: "curvecheck-mcp", version: "0.1.1" };
+const SERVER_INFO = { name: "curvecheck-mcp", version: "0.1.2" };
 const PROTOCOL_VERSION = "2024-11-05";
 
 export const TOOLS = [
