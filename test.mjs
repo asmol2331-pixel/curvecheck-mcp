@@ -50,7 +50,7 @@ try {
   });
   const lines = out.trim().split("\n").map((l) => JSON.parse(l));
   assert.equal(lines.length, 2);
-  assert.equal(lines[0].result.serverInfo.version, "0.1.1");
+  assert.equal(lines[0].result.serverInfo.version, "0.1.2");
   assert.equal(lines[1].result.tools.length, TOOLS.length);
 } finally {
   fs.rmSync(tmpDir, { recursive: true, force: true });
