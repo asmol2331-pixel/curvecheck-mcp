@@ -56,5 +56,6 @@ Docs: https://curvecheck.net/api · OpenAPI: https://curvecheck.net/api/v1/opena
 ## MCP Directory & Inspector
 
 [![asmol2331-pixel/curvecheck-mcp MCP server](https://glama.ai/mcp/servers/asmol2331-pixel/curvecheck-mcp/badges/score.svg)](https://glama.ai/mcp/servers/asmol2331-pixel/curvecheck-mcp)
+[![M8ven Score](https://m8ven.ai/badge/mcp/asmol2331-pixel-curvecheck-mcp-epf7n6?v=102005b483084c18168ee6346522c46c)](https://m8ven.ai/mcp/asmol2331-pixel-curvecheck-mcp-epf7n6?s=readme)
 
 You can browse `curvecheck-mcp` tools, check its inspection score, and test it online in the [Glama MCP Server Directory](https://glama.ai/mcp/servers/asmol2331-pixel/curvecheck-mcp) and [MCP Inspector](https://glama.ai/mcp/inspector).
