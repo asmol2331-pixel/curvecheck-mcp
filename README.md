@@ -32,6 +32,15 @@ Get a free Bearer API key at [https://curvecheck.net/account?tab=api](https://cu
 
 > Zero external dependencies, requires Node.js >= 18. Also runnable directly from GitHub via `npx -y github:asmol2331-pixel/curvecheck-mcp`.
 
+Optional reliability settings:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `CURVECHECK_TIMEOUT_MS` | `15000` | Per-request timeout for CurveCheck API calls |
+| `CURVECHECK_RETRY_AFTER_CAP_MS` | `10000` | Maximum `Retry-After` wait before the single HTTP 503 retry |
+
+On HTTP 503 the client retries once and honours `Retry-After` (delay-seconds or HTTP-date). If `Retry-After` is longer than the wait cap, it does not wait and returns an error that includes the advertised retry time. If a 503 has no `Retry-After` header, the client waits about 1.5s before the single retry. HTTP 4xx responses, including 401, 404, and 429, are not retried.
+
 ## Available Tools
 
 | Tool | Endpoint | Auth |
@@ -50,6 +59,13 @@ CurveCheck has two HTTP APIs:
 - **B2B API v1 (Bearer key):** `/api/v1/...` endpoints. Send the key as `Authorization: Bearer <key>` from server-side code. Keys are created at https://curvecheck.net/account?tab=api.
 
 `curvecheck_token_risk` uses the B2B endpoint when `CURVECHECK_API_KEY` is set and falls back to the public endpoint when it is not. `curvecheck_token_events` and `curvecheck_api_usage` need a key.
+
+When the API includes Token-2022 mint data, `curvecheck_token_risk` passes it through unchanged:
+
+- Top-level `mint_extensions` on `GET /api/check/{mint}` and `GET /api/v1/tokens/{mint}/risk`
+- The same object at `facts.mint.extensions` on `GET /api/check/{mint}`
+
+Those fields are informational and not scored (`scored` is always `false`). The tool prefixes a short line such as `Token-2022 extensions (informational, not scored): transfer_fee`. Older API responses that omit `mint_extensions` still succeed.
 
 Docs: https://curvecheck.net/api · OpenAPI: https://curvecheck.net/api/v1/openapi.json · Pricing: https://curvecheck.net/pricing
 

@@ -29,6 +29,16 @@
           "name": "CURVECHECK_BASE_URL",
           "description": "Optional API base URL override (default https://curvecheck.net)",
           "isRequired": false
+        },
+        {
+          "name": "CURVECHECK_TIMEOUT_MS",
+          "description": "Optional per-request timeout in milliseconds (default 15000)",
+          "isRequired": false
+        },
+        {
+          "name": "CURVECHECK_RETRY_AFTER_CAP_MS",
+          "description": "Optional maximum Retry-After wait in milliseconds before one HTTP 503 retry (default 10000)",
+          "isRequired": false
         }
       ]
     }
