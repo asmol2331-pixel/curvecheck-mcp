@@ -1,11 +1,50 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { handleRpc, TOOLS } from "./bin/curvecheck-mcp.mjs";
+import {
+  callTool,
+  fetchJson,
+  formatApiError,
+  handleRpc,
+  parseRetryAfterMs,
+  TOOLS,
+} from "./bin/curvecheck-mcp.mjs";
 
 const SAMPLE_MINT = "So11111111111111111111111111111111111111112";
+
+function listen(server) {
+  return new Promise((resolve) => {
+    server.listen(0, "127.0.0.1", () => {
+      const { port } = server.address();
+      resolve(`http://127.0.0.1:${port}`);
+    });
+  });
+}
+
+function closeServer(server) {
+  return new Promise((resolve, reject) => {
+    server.close((err) => (err ? reject(err) : resolve()));
+  });
+}
+
+async function withServer(handler, fn) {
+  const server = http.createServer(handler);
+  const base = await listen(server);
+  try {
+    return await fn(base, server);
+  } finally {
+    await closeServer(server);
+  }
+}
+
+function json(res, status, body, headers = {}) {
+  const payload = JSON.stringify(body);
+  res.writeHead(status, { "Content-Type": "application/json", ...headers });
+  res.end(payload);
+}
 
 const init = await handleRpc({ jsonrpc: "2.0", id: 1, method: "initialize" });
 assert.equal(init.result.serverInfo.name, "curvecheck-mcp");
@@ -38,6 +77,253 @@ assert.equal(good.result.isError, false);
 const parsed = JSON.parse(good.result.content[0].text);
 assert.equal(parsed.risk.status, "LOW_RISK");
 assert.ok(parsed.url.includes(SAMPLE_MINT));
+assert.equal(parsed.token_2022_extensions_info, undefined);
+
+// Retry-After parsing: delay-seconds and HTTP-date
+assert.equal(parseRetryAfterMs("2"), 2000);
+const future = new Date(Date.now() + 5000).toUTCString();
+const dateWait = parseRetryAfterMs(future);
+assert.ok(dateWait >= 3000 && dateWait <= 6000, `expected ~5s wait, got ${dateWait}`);
+assert.equal(parseRetryAfterMs("not-a-date"), null);
+
+// Timeout: slow server is aborted and reported clearly
+{
+  const prev = process.env.CURVECHECK_TIMEOUT_MS;
+  process.env.CURVECHECK_TIMEOUT_MS = "150";
+  try {
+    await withServer((_req, res) => {
+      setTimeout(() => json(res, 200, { ok: true }), 1000);
+    }, async (base) => {
+      const started = Date.now();
+      const res = await fetchJson(`${base}/slow`);
+      const elapsed = Date.now() - started;
+      assert.equal(res.ok, false);
+      assert.equal(res.error_kind, "timeout");
+      assert.ok(elapsed < 800, `timeout took too long: ${elapsed}ms`);
+      const text = formatApiError(res);
+      assert.match(text, /timed out after 150ms/i);
+      assert.match(text, /CURVECHECK_TIMEOUT_MS/);
+    });
+  } finally {
+    if (prev == null) delete process.env.CURVECHECK_TIMEOUT_MS;
+    else process.env.CURVECHECK_TIMEOUT_MS = prev;
+  }
+}
+
+// 503 with short Retry-After is retried once, then succeeds
+{
+  let hits = 0;
+  await withServer((_req, res) => {
+    hits += 1;
+    if (hits === 1) {
+      json(res, 503, { error: "busy", message: "try again" }, { "Retry-After": "0" });
+      return;
+    }
+    json(res, 200, { mint: SAMPLE_MINT, risk_score: 12, facts: { mint: { decimals: 6 } } });
+  }, async (base) => {
+    const res = await fetchJson(`${base}/check`);
+    assert.equal(hits, 2);
+    assert.equal(res.ok, true);
+    assert.equal(res.status, 200);
+    assert.equal(res.body.risk_score, 12);
+  });
+}
+
+// 503 with HTTP-date Retry-After within the cap is retried once
+{
+  let hits = 0;
+  await withServer((_req, res) => {
+    hits += 1;
+    if (hits === 1) {
+      json(
+        res,
+        503,
+        { error: "live_data_unavailable", message: "budget exhausted" },
+        { "Retry-After": new Date(Date.now() + 1500).toUTCString() },
+      );
+      return;
+    }
+    json(res, 200, { ok: true });
+  }, async (base) => {
+    const started = Date.now();
+    const res = await fetchJson(`${base}/check`);
+    assert.equal(hits, 2);
+    assert.equal(res.ok, true);
+    assert.ok(Date.now() - started >= 400, "expected to honour HTTP-date Retry-After");
+  });
+}
+
+// 503 with Retry-After longer than the cap: do not wait, return a clear error
+{
+  let hits = 0;
+  await withServer((_req, res) => {
+    hits += 1;
+    json(
+      res,
+      503,
+      {
+        error: "no_saved_result",
+        message: "No saved result is available for this coin.",
+        retry_after_s: 3600,
+      },
+      { "Retry-After": "3600" },
+    );
+  }, async (base) => {
+    const started = Date.now();
+    const result = await callTool("curvecheck_token_risk", { mint: SAMPLE_MINT }, (url, useAuth) =>
+      fetchJson(`${base}/api/check/${SAMPLE_MINT}`, useAuth),
+    );
+    const elapsed = Date.now() - started;
+    assert.equal(hits, 1);
+    assert.equal(result.isError, true);
+    assert.ok(elapsed < 1000, `should not wait out a long Retry-After, elapsed ${elapsed}ms`);
+    const text = result.content[0].text;
+    assert.match(text, /HTTP 503/);
+    assert.match(text, /exceeds the 10000ms retry wait cap/);
+    assert.match(text, /3600s/);
+    assert.match(text, /did not wait or retry/);
+    assert.match(text, /API error: no_saved_result/);
+    assert.match(text, /API message: No saved result is available for this coin/);
+    assert.match(text, /does not mean the token is safe/);
+  });
+}
+
+// Never retry on 4xx
+{
+  let hits = 0;
+  await withServer((_req, res) => {
+    hits += 1;
+    json(res, 404, { error: { code: "not_found", message: "unknown mint" } }, { "Retry-After": "0" });
+  }, async (base) => {
+    const result = await callTool("curvecheck_token_risk", { mint: SAMPLE_MINT }, (url, useAuth) =>
+      fetchJson(`${base}/missing`, useAuth),
+    );
+    assert.equal(hits, 1);
+    assert.equal(result.isError, true);
+    assert.match(result.content[0].text, /HTTP 404/);
+    assert.match(result.content[0].text, /API error: not_found/);
+    assert.match(result.content[0].text, /API message: unknown mint/);
+  });
+}
+
+{
+  let hits = 0;
+  await withServer((_req, res) => {
+    hits += 1;
+    json(res, 429, { api_version: "v1", error: { code: "rate_limited", message: "slow down" } }, { "Retry-After": "12" });
+  }, async (base) => {
+    const result = await callTool("curvecheck_api_usage", {}, (url, useAuth) => fetchJson(`${base}/usage`, false));
+    assert.equal(hits, 1);
+    assert.equal(result.isError, true);
+    const text = result.content[0].text;
+    assert.match(text, /HTTP 429/);
+    assert.match(text, /Wait 12s/);
+    assert.match(text, /curvecheck_api_usage/);
+    assert.match(text, /API error: rate_limited/);
+    assert.match(text, /API message: slow down/);
+  });
+}
+
+// 401 formatting, including nested v1 error fields
+{
+  const text = formatApiError({
+    ok: false,
+    status: 401,
+    body: { api_version: "v1", error: { code: "invalid_api_key", message: "this API key is not valid" } },
+  });
+  assert.match(text, /HTTP 401/);
+  assert.match(text, /CURVECHECK_API_KEY/);
+  assert.match(text, /API error: invalid_api_key/);
+  assert.match(text, /API message: this API key is not valid/);
+}
+
+// 503 budget exhaustion after the single retry
+{
+  let hits = 0;
+  await withServer((_req, res) => {
+    hits += 1;
+    json(
+      res,
+      503,
+      { error: "live_data_unavailable", message: "no live check possible now" },
+      { "Retry-After": "0" },
+    );
+  }, async (base) => {
+    const result = await callTool("curvecheck_token_risk", { mint: SAMPLE_MINT }, (_url, useAuth) =>
+      fetchJson(`${base}/busy`, useAuth),
+    );
+    assert.equal(hits, 2);
+    assert.equal(result.isError, true);
+    const text = result.content[0].text;
+    assert.match(text, /HTTP 503/);
+    assert.match(text, /after one retry/);
+    assert.match(text, /retry budget is exhausted/);
+    assert.match(text, /API error: live_data_unavailable/);
+    assert.match(text, /API message: no live check possible now/);
+  });
+}
+
+// Network failure formatting
+{
+  const res = await fetchJson("http://127.0.0.1:1/unreachable");
+  assert.equal(res.ok, false);
+  assert.equal(res.error_kind, "network");
+  const text = formatApiError(res);
+  assert.match(text, /network request failed/i);
+  assert.match(text, /CURVECHECK_BASE_URL/);
+}
+
+// Token-2022 extensions pass-through when present
+{
+  const extensions = {
+    transfer_fee: { fee_bps: 25 },
+    metadata_pointer: { metadata_address: SAMPLE_MINT },
+  };
+  const result = await callTool(
+    "curvecheck_token_risk",
+    { mint: SAMPLE_MINT },
+    async () => ({
+      ok: true,
+      status: 200,
+      body: {
+        mint: SAMPLE_MINT,
+        risk_score: 25,
+        facts: { mint: { program: "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb", decimals: 6, extensions } },
+      },
+    }),
+  );
+  assert.equal(result.isError, false);
+  const body = JSON.parse(result.content[0].text);
+  assert.deepEqual(body.facts.mint.extensions, extensions);
+  assert.equal(body.token_2022_extensions_info.informational, true);
+  assert.equal(body.token_2022_extensions_info.scored, false);
+  assert.match(body.token_2022_extensions_info.note, /informational only and are not included in the risk score/);
+  assert.deepEqual(body.token_2022_extensions_info.sources, ["facts.mint.extensions"]);
+  assert.deepEqual(body.token_2022_extensions_info.fields["facts.mint.extensions"], extensions);
+  assert.equal(body.risk_score, 25);
+}
+
+// Token-2022 extensions absent: succeed and do not invent fields
+{
+  const result = await callTool(
+    "curvecheck_token_risk",
+    { mint: SAMPLE_MINT },
+    async () => ({
+      ok: true,
+      status: 200,
+      body: {
+        mint: SAMPLE_MINT,
+        risk_score: 25,
+        facts: { mint: { program: "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", decimals: 6 } },
+      },
+    }),
+  );
+  assert.equal(result.isError, false);
+  const body = JSON.parse(result.content[0].text);
+  assert.equal(body.facts.mint.extensions, undefined);
+  assert.equal(body.token_2022_extensions_info, undefined);
+  assert.equal(body.risk_score, 25);
+}
 
 // Regression test: running via an npx-style symlink must start stdio JSON-RPC loop
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "curvecheck-mcp-test-"));
@@ -56,4 +342,4 @@ try {
   fs.rmSync(tmpDir, { recursive: true, force: true });
 }
 
-console.log("curvecheck-mcp offline tests PASSED (5/5)");
+console.log("curvecheck-mcp offline tests PASSED");

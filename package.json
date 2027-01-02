@@ -36,6 +36,7 @@
   "license": "MIT",
   "scripts": {
     "start": "node ./bin/curvecheck-mcp.mjs",
-    "test": "node ./test.mjs"
+    "test": "node ./test.mjs",
+    "build": "node --check ./bin/curvecheck-mcp.mjs && node --check ./test.mjs"
   }
 }
