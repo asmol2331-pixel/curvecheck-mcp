@@ -46,6 +46,31 @@ function json(res, status, body, headers = {}) {
   res.end(payload);
 }
 
+function parseToolJson(text) {
+  const start = text.indexOf("{");
+  assert.ok(start >= 0, "expected JSON object in tool output");
+  return JSON.parse(text.slice(start));
+}
+
+const SAMPLE_MINT_EXTENSIONS = {
+  applies: true,
+  informational: true,
+  scored: false,
+  parse_status: "ok",
+  parse_error: null,
+  program: "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+  permanent_delegate: null,
+  transfer_hook_program_id: null,
+  transfer_fee_bps: 25,
+  transfer_fee_max: 1000,
+  default_account_state: null,
+  default_account_state_frozen: false,
+  mint_close_authority: null,
+  non_transferable: false,
+  flags: ["transfer_fee"],
+  note: "Informational Token-2022 mint extensions. Not scored.",
+};
+
 const init = await handleRpc({ jsonrpc: "2.0", id: 1, method: "initialize" });
 assert.equal(init.result.serverInfo.name, "curvecheck-mcp");
 
@@ -74,10 +99,11 @@ const good = await handleRpc(
   }),
 );
 assert.equal(good.result.isError, false);
-const parsed = JSON.parse(good.result.content[0].text);
+const parsed = parseToolJson(good.result.content[0].text);
 assert.equal(parsed.risk.status, "LOW_RISK");
 assert.ok(parsed.url.includes(SAMPLE_MINT));
-assert.equal(parsed.token_2022_extensions_info, undefined);
+assert.equal(parsed.mint_extensions, undefined);
+assert.equal(good.result.content[0].text.includes("Token-2022 extensions"), false);
 
 // Retry-After parsing: delay-seconds and HTTP-date
 assert.equal(parseRetryAfterMs("2"), 2000);
@@ -273,12 +299,8 @@ assert.equal(parseRetryAfterMs("not-a-date"), null);
   assert.match(text, /CURVECHECK_BASE_URL/);
 }
 
-// Token-2022 extensions pass-through when present
+// Token-2022 mint_extensions pass-through when present on /api/check
 {
-  const extensions = {
-    transfer_fee: { fee_bps: 25 },
-    metadata_pointer: { metadata_address: SAMPLE_MINT },
-  };
   const result = await callTool(
     "curvecheck_token_risk",
     { mint: SAMPLE_MINT },
@@ -288,22 +310,74 @@ assert.equal(parseRetryAfterMs("not-a-date"), null);
       body: {
         mint: SAMPLE_MINT,
         risk_score: 25,
-        facts: { mint: { program: "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb", decimals: 6, extensions } },
+        mint_extensions: SAMPLE_MINT_EXTENSIONS,
+        facts: {
+          mint: {
+            program: "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+            decimals: 6,
+            extensions: SAMPLE_MINT_EXTENSIONS,
+          },
+        },
       },
     }),
   );
   assert.equal(result.isError, false);
-  const body = JSON.parse(result.content[0].text);
-  assert.deepEqual(body.facts.mint.extensions, extensions);
-  assert.equal(body.token_2022_extensions_info.informational, true);
-  assert.equal(body.token_2022_extensions_info.scored, false);
-  assert.match(body.token_2022_extensions_info.note, /informational only and are not included in the risk score/);
-  assert.deepEqual(body.token_2022_extensions_info.sources, ["facts.mint.extensions"]);
-  assert.deepEqual(body.token_2022_extensions_info.fields["facts.mint.extensions"], extensions);
+  const text = result.content[0].text;
+  assert.match(text, /^Token-2022 extensions \(informational, not scored\): transfer_fee\n/);
+  const body = parseToolJson(text);
+  assert.deepEqual(body.mint_extensions, SAMPLE_MINT_EXTENSIONS);
+  assert.deepEqual(body.facts.mint.extensions, SAMPLE_MINT_EXTENSIONS);
   assert.equal(body.risk_score, 25);
+  assert.equal(body.token_2022_extensions_info, undefined);
 }
 
-// Token-2022 extensions absent: succeed and do not invent fields
+// v1 risk responses carry top-level mint_extensions only
+{
+  const result = await callTool(
+    "curvecheck_token_risk",
+    { mint: SAMPLE_MINT },
+    async () => ({
+      ok: true,
+      status: 200,
+      body: {
+        api_version: "v1",
+        risk: { status: "MEDIUM_RISK", score: 35 },
+        mint_extensions: { ...SAMPLE_MINT_EXTENSIONS, flags: ["permanent_delegate", "transfer_hook"] },
+      },
+    }),
+  );
+  assert.equal(result.isError, false);
+  const text = result.content[0].text;
+  assert.match(text, /^Token-2022 extensions \(informational, not scored\): permanent_delegate, transfer_hook\n/);
+  const body = parseToolJson(text);
+  assert.deepEqual(body.mint_extensions.flags, ["permanent_delegate", "transfer_hook"]);
+  assert.equal(body.facts, undefined);
+}
+
+// /api/check may also surface the object only at facts.mint.extensions
+{
+  const result = await callTool(
+    "curvecheck_token_risk",
+    { mint: SAMPLE_MINT },
+    async () => ({
+      ok: true,
+      status: 200,
+      body: {
+        mint: SAMPLE_MINT,
+        risk_score: 25,
+        facts: { mint: { extensions: { ...SAMPLE_MINT_EXTENSIONS, flags: [] } } },
+      },
+    }),
+  );
+  assert.equal(result.isError, false);
+  const text = result.content[0].text;
+  assert.match(text, /^Token-2022 extensions \(informational, not scored\): none\n/);
+  const body = parseToolJson(text);
+  assert.equal(body.mint_extensions, undefined);
+  assert.deepEqual(body.facts.mint.extensions.flags, []);
+}
+
+// Older API versions may omit mint_extensions: succeed and do not invent fields
 {
   const result = await callTool(
     "curvecheck_token_risk",
@@ -319,9 +393,11 @@ assert.equal(parseRetryAfterMs("not-a-date"), null);
     }),
   );
   assert.equal(result.isError, false);
-  const body = JSON.parse(result.content[0].text);
+  const text = result.content[0].text;
+  assert.equal(text.includes("Token-2022 extensions"), false);
+  const body = parseToolJson(text);
+  assert.equal(body.mint_extensions, undefined);
   assert.equal(body.facts.mint.extensions, undefined);
-  assert.equal(body.token_2022_extensions_info, undefined);
   assert.equal(body.risk_score, 25);
 }
 

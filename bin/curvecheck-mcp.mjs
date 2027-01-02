@@ -25,8 +25,6 @@ const SERVER_INFO = { name: "curvecheck-mcp", version: "0.1.2" };
 const PROTOCOL_VERSION = "2024-11-05";
 const DEFAULT_TIMEOUT_MS = 15000;
 const DEFAULT_RETRY_AFTER_CAP_MS = 10000;
-const TOKEN_2022_NOTE =
-  "Token-2022 mint extension fields returned by the CurveCheck API are informational only and are not included in the risk score.";
 
 export function getBaseUrl() {
   return (process.env.CURVECHECK_BASE_URL || "https://curvecheck.net").replace(/\/+$/, "");
@@ -243,52 +241,27 @@ function isPlainObject(value) {
 }
 
 /**
- * Collect Token-2022 / mint extension fields without assuming final PR-B names.
- * Looks at facts.mint.*extension* first, then other common extension locations.
+ * Read the Token-2022 mint_extensions object from a CurveCheck response.
+ * Prefers top-level mint_extensions; /api/check also carries the same object at facts.mint.extensions.
+ * Older API versions may omit both.
  */
-export function collectMintExtensionFields(body) {
-  if (!isPlainObject(body)) return [];
-  const found = [];
-  const seen = new Set();
+export function getMintExtensions(body) {
+  if (!isPlainObject(body)) return null;
+  if (isPlainObject(body.mint_extensions)) return body.mint_extensions;
+  if (isPlainObject(body.facts?.mint?.extensions)) return body.facts.mint.extensions;
+  return null;
+}
 
-  const consider = (path, value) => {
-    if (value == null || seen.has(path)) return;
-    seen.add(path);
-    found.push({ path, value });
-  };
-
-  const mintFacts = body.facts?.mint;
-  if (isPlainObject(mintFacts)) {
-    for (const key of Object.keys(mintFacts)) {
-      if (/extension/i.test(key)) consider(`facts.mint.${key}`, mintFacts[key]);
-    }
-  }
-
-  if (isPlainObject(body.facts) && body.facts.extensions != null) consider("facts.extensions", body.facts.extensions);
-  if (isPlainObject(body.token) && body.token.extensions != null) consider("token.extensions", body.token.extensions);
-  if (isPlainObject(body.mint) && body.mint.extensions != null) consider("mint.extensions", body.mint.extensions);
-  if (body.extensions != null && (isPlainObject(body.extensions) || Array.isArray(body.extensions))) {
-    consider("extensions", body.extensions);
-  }
-  return found;
+export function formatMintExtensionsLine(ext) {
+  const flags = Array.isArray(ext?.flags) ? ext.flags.filter((flag) => typeof flag === "string" && flag) : [];
+  return `Token-2022 extensions (informational, not scored): ${flags.length ? flags.join(", ") : "none"}`;
 }
 
 export function formatSuccessBody(body) {
-  const extensions = collectMintExtensionFields(body);
-  if (!extensions.length || !isPlainObject(body)) {
-    return JSON.stringify(body, null, 2);
-  }
-  const out = {
-    ...body,
-    token_2022_extensions_info: {
-      informational: true,
-      scored: false,
-      note: TOKEN_2022_NOTE,
-      sources: extensions.map((item) => item.path),
-      fields: Object.fromEntries(extensions.map((item) => [item.path, item.value])),
-    },
-  };
-  return JSON.stringify(out, null, 2);
+  const json = JSON.stringify(body, null, 2);
+  const ext = getMintExtensions(body);
+  if (!ext) return json;
+  return `${formatMintExtensionsLine(ext)}\n\n${json}`;
 }
 
 function toolResultFromResponse(res) {

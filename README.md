@@ -60,6 +60,13 @@ CurveCheck has two HTTP APIs:
 
 `curvecheck_token_risk` uses the B2B endpoint when `CURVECHECK_API_KEY` is set and falls back to the public endpoint when it is not. `curvecheck_token_events` and `curvecheck_api_usage` need a key.
 
+When the API includes Token-2022 mint data, `curvecheck_token_risk` passes it through unchanged:
+
+- Top-level `mint_extensions` on `GET /api/check/{mint}` and `GET /api/v1/tokens/{mint}/risk`
+- The same object at `facts.mint.extensions` on `GET /api/check/{mint}`
+
+Those fields are informational and not scored (`scored` is always `false`). The tool prefixes a short line such as `Token-2022 extensions (informational, not scored): transfer_fee`. Older API responses that omit `mint_extensions` still succeed.
+
 Docs: https://curvecheck.net/api · OpenAPI: https://curvecheck.net/api/v1/openapi.json · Pricing: https://curvecheck.net/pricing
 
 ## MCP Directory & Inspector
