@@ -11,6 +11,7 @@ import {
   fetchJson,
   formatApiError,
   handleRpc,
+  parseFreshFlag,
   parseRetryAfterMs,
   TOOLS,
 } from "./bin/curvecheck-mcp.mjs";
@@ -622,6 +623,62 @@ try {
   } finally {
     if (prevKey == null) delete process.env.CURVECHECK_API_KEY;
     else process.env.CURVECHECK_API_KEY = prevKey;
+  }
+}
+
+// fresh is strict: only boolean true or the exact string "true" becomes true
+{
+  assert.equal(parseFreshFlag(true), true);
+  assert.equal(parseFreshFlag("true"), true);
+  assert.equal(parseFreshFlag(false), false);
+  assert.equal(parseFreshFlag("false"), false);
+  assert.equal(parseFreshFlag("TRUE"), false);
+  assert.equal(parseFreshFlag(1), false);
+  assert.equal(parseFreshFlag(undefined), false);
+
+  const prev = process.env.CURVECHECK_API_KEY;
+  process.env.CURVECHECK_API_KEY = "cc_free_test_key";
+  try {
+    const seen = [];
+    await callTool(
+      "curvecheck_token_risk_batch",
+      { mints: [SAMPLE_MINT], fresh: "false" },
+      async (_url, _useAuth, options = {}) => {
+        seen.push(options.body);
+        return { ok: true, status: 200, body: { results: [] } };
+      },
+    );
+    assert.deepEqual(seen, [{ mints: [SAMPLE_MINT], fresh: false }]);
+    await callTool(
+      "curvecheck_token_risk_batch",
+      { mints: [SAMPLE_MINT], fresh: "true" },
+      async (_url, _useAuth, options = {}) => {
+        seen.push(options.body);
+        return { ok: true, status: 200, body: { results: [] } };
+      },
+    );
+    assert.deepEqual(seen[1], { mints: [SAMPLE_MINT], fresh: true });
+  } finally {
+    if (prev == null) delete process.env.CURVECHECK_API_KEY;
+    else process.env.CURVECHECK_API_KEY = prev;
+  }
+}
+
+// 404 from the batch endpoint is reported clearly
+{
+  const prev = process.env.CURVECHECK_API_KEY;
+  process.env.CURVECHECK_API_KEY = "cc_free_test_key";
+  try {
+    const result = await callTool(
+      "curvecheck_token_risk_batch",
+      { mints: [SAMPLE_MINT] },
+      async () => ({ ok: false, status: 404, body: { error: { code: "not_found", message: "unknown endpoint" } } }),
+    );
+    assert.equal(result.isError, true);
+    assert.equal(result.content[0].text, "batch endpoint not available on this server yet");
+  } finally {
+    if (prev == null) delete process.env.CURVECHECK_API_KEY;
+    else process.env.CURVECHECK_API_KEY = prev;
   }
 }
 

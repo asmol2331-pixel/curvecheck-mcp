@@ -46,6 +46,11 @@ export function getBatchTimeoutMs() {
   return DEFAULT_BATCH_TIMEOUT_MS;
 }
 
+/** Only JSON true, or the exact string "true", enables a live refresh. "false" is never true. */
+export function parseFreshFlag(value) {
+  return value === true || value === "true";
+}
+
 export function getRetryAfterCapMs() {
   return parseNonNegativeInt(process.env.CURVECHECK_RETRY_AFTER_CAP_MS, DEFAULT_RETRY_AFTER_CAP_MS);
 }
@@ -468,7 +473,7 @@ export async function callTool(name, args = {}, fetcher = fetchJson) {
       return { isError: true, content: [{ type: "text", text: "Invalid Solana mint address (expected 32-44 base58 chars)." }] };
     }
     const useV1 = Boolean(getApiKey());
-    const qs = args.fresh && useV1 ? "?fresh=1" : "";
+    const qs = parseFreshFlag(args.fresh) && useV1 ? "?fresh=1" : "";
     const url = useV1 ? `${getBaseUrl()}/api/v1/tokens/${mint}/risk${qs}` : `${getBaseUrl()}/api/check/${mint}`;
     const res = await fetcher(url, useV1);
     return toolResultFromResponse(res);
@@ -492,10 +497,16 @@ export async function callTool(name, args = {}, fetcher = fetchJson) {
     const batchTimeoutMs = getBatchTimeoutMs();
     const res = await fetcher(url, true, {
       method: "POST",
-      body: { mints, fresh: Boolean(args.fresh) },
+      body: { mints, fresh: parseFreshFlag(args.fresh) },
       timeoutMs: batchTimeoutMs,
       overallTimeoutMs: batchTimeoutMs,
     });
+    if (!res?.ok && res?.status === 404) {
+      return {
+        isError: true,
+        content: [{ type: "text", text: "batch endpoint not available on this server yet" }],
+      };
+    }
     return toolResultFromResponse(res);
   }
 
