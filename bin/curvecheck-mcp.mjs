@@ -14,7 +14,8 @@
  *                         (required for batch, /api/v1/tokens/{mint}/events and /api/v1/usage;
  *                          when omitted, curvecheck_token_risk falls back to keyless /api/check/{mint}).
  *   CURVECHECK_BASE_URL - Defaults to https://curvecheck.net
- *   CURVECHECK_TIMEOUT_MS - Per-request timeout in milliseconds (default 15000).
+ *   CURVECHECK_TIMEOUT_MS - Per-request timeout in milliseconds for single-token tools (default 15000).
+ *                          Batch calls use their own 35000ms overall bound.
  *   CURVECHECK_RETRY_AFTER_CAP_MS - Max Retry-After wait before a single 503 retry (default 10000).
  */
 import fs from "node:fs";
@@ -25,6 +26,7 @@ const MINT_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 const SERVER_INFO = { name: "curvecheck-mcp", version: "0.1.2" };
 const PROTOCOL_VERSION = "2024-11-05";
 const DEFAULT_TIMEOUT_MS = 15000;
+export const DEFAULT_BATCH_TIMEOUT_MS = 35000;
 const DEFAULT_RETRY_AFTER_CAP_MS = 10000;
 export const DEFAULT_503_RETRY_BACKOFF_MS = 1500;
 
@@ -38,6 +40,10 @@ export function getApiKey() {
 
 export function getRequestTimeoutMs() {
   return parsePositiveInt(process.env.CURVECHECK_TIMEOUT_MS, DEFAULT_TIMEOUT_MS);
+}
+
+export function getBatchTimeoutMs() {
+  return DEFAULT_BATCH_TIMEOUT_MS;
 }
 
 export function getRetryAfterCapMs() {
@@ -231,6 +237,11 @@ export function formatApiError(res) {
         ? ` Wait ${Math.ceil(waitMs / 1000)}s${retryAt ? ` (until ${retryAt})` : ""} before retrying.`
         : " Honour the Retry-After header before retrying.";
     lines.push(`CurveCheck rate-limited this request (HTTP 429).${waitHint} Check usage with curvecheck_api_usage.`);
+  } else if (res?.error_kind === "retry_exceeds_overall_timeout") {
+    const waitSec = waitMs != null ? Math.ceil(waitMs / 1000) : null;
+    lines.push(
+      `CurveCheck is temporarily unavailable (HTTP 503). Retry-After is ${waitSec != null ? `${waitSec}s` : retryAfter || "longer than the remaining batch timeout"}, which would exceed the ${timeoutMs}ms batch timeout, so this client did not wait or retry. A missing score does not mean the token is safe.`,
+    );
   } else if (res?.error_kind === "retry_after_exceeds_cap") {
     const capMs = res?.retry_cap_ms ?? getRetryAfterCapMs();
     const waitSec = waitMs != null ? Math.ceil(waitMs / 1000) : null;
@@ -370,10 +381,37 @@ async function fetchJsonOnce(url, useAuth, timeoutMs, options = {}) {
   }
 }
 
+function timeoutResult(timeoutMs) {
+  return {
+    ok: false,
+    status: 0,
+    error_kind: "timeout",
+    timeout_ms: timeoutMs,
+    body: {
+      error: "timeout",
+      message: `CurveCheck request timed out after ${timeoutMs}ms.`,
+    },
+  };
+}
+
+function remainingMs(deadline) {
+  return deadline == null ? null : Math.max(0, deadline - Date.now());
+}
+
 export async function fetchJson(url, useAuth = false, options = {}) {
-  const timeoutMs = getRequestTimeoutMs();
+  const timeoutMs = parsePositiveInt(options.timeoutMs, getRequestTimeoutMs());
+  const overallTimeoutMs = parsePositiveInt(options.overallTimeoutMs, 0) || null;
+  const deadline = overallTimeoutMs != null ? Date.now() + overallTimeoutMs : null;
   const sleeper = typeof options.sleep === "function" ? options.sleep : sleep;
-  const first = await fetchJsonOnce(url, useAuth, timeoutMs, options);
+  const attemptTimeoutMs = () => {
+    if (deadline == null) return timeoutMs;
+    const left = remainingMs(deadline);
+    return Math.max(1, Math.min(timeoutMs, left || 1));
+  };
+
+  if (deadline != null && remainingMs(deadline) <= 0) return timeoutResult(overallTimeoutMs);
+
+  const first = await fetchJsonOnce(url, useAuth, attemptTimeoutMs(), options);
   if (first.status !== 503) return first;
 
   const headerWaitMs = parseRetryAfterMs(first.retry_after);
@@ -393,8 +431,27 @@ export async function fetchJson(url, useAuth = false, options = {}) {
     };
   }
 
+  const leftBeforeWait = remainingMs(deadline);
+  if (deadline != null && (leftBeforeWait <= 0 || waitMs >= leftBeforeWait)) {
+    return {
+      ...first,
+      ok: false,
+      retried: false,
+      retry_wait_ms: waitMs,
+      timeout_ms: overallTimeoutMs,
+      error_kind: "retry_exceeds_overall_timeout",
+    };
+  }
+
   if (waitMs > 0) await sleeper(waitMs);
-  const second = await fetchJsonOnce(url, useAuth, timeoutMs, options);
+  if (deadline != null && remainingMs(deadline) <= 0) {
+    return {
+      ...timeoutResult(overallTimeoutMs),
+      retried: false,
+      retry_wait_ms: waitMs,
+    };
+  }
+  const second = await fetchJsonOnce(url, useAuth, attemptTimeoutMs(), options);
   if (second.ok) return { ...second, retried: true };
   return {
     ...second,
@@ -432,7 +489,13 @@ export async function callTool(name, args = {}, fetcher = fetchJson) {
       return { isError: true, content: [{ type: "text", text: "mints must be a non-empty array of Solana mint addresses." }] };
     }
     const url = `${getBaseUrl()}/api/v1/tokens/risk/batch`;
-    const res = await fetcher(url, true, { method: "POST", body: { mints, fresh: Boolean(args.fresh) } });
+    const batchTimeoutMs = getBatchTimeoutMs();
+    const res = await fetcher(url, true, {
+      method: "POST",
+      body: { mints, fresh: Boolean(args.fresh) },
+      timeoutMs: batchTimeoutMs,
+      overallTimeoutMs: batchTimeoutMs,
+    });
     return toolResultFromResponse(res);
   }
 
