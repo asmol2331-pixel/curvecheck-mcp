@@ -5,12 +5,13 @@
  * Exposes read-only Solana token risk intelligence tools to AI agents & IDEs
  * (Cursor, Claude Desktop, Windsurf, Cline, Antigravity):
  *   - curvecheck_token_risk: 12-signal risk score, confidence, coverage & bounds
+ *   - curvecheck_token_risk_batch: keyed batch risk lookup for several mints
  *   - curvecheck_token_events: historical verified vs inferred Risk Changes
  *   - curvecheck_api_usage: current API key limits & usage
  *
  * Environment variables:
  *   CURVECHECK_API_KEY  - Optional Bearer key from https://curvecheck.net/account?tab=api
- *                         (required for /api/v1/tokens/{mint}/events and /api/v1/usage;
+ *                         (required for batch, /api/v1/tokens/{mint}/events and /api/v1/usage;
  *                          when omitted, curvecheck_token_risk falls back to keyless /api/check/{mint}).
  *   CURVECHECK_BASE_URL - Defaults to https://curvecheck.net
  *   CURVECHECK_TIMEOUT_MS - Per-request timeout in milliseconds (default 15000).
@@ -73,6 +74,28 @@ export const TOOLS = [
         fresh: {
           type: "boolean",
           description: "Request a live refresh bypassing the 30-minute cache (requires CURVECHECK_API_KEY).",
+          default: false,
+        },
+      },
+    },
+  },
+  {
+    name: "curvecheck_token_risk_batch",
+    description:
+      "Fetch CurveCheck risk assessments for several Solana mints in one keyed call (POST /api/v1/tokens/risk/batch). Requires CURVECHECK_API_KEY. Free and Partner trial keys accept at most 10 unique mints; Partner keys accept 20. Each item is cached, live, quota_exceeded, or invalid. Not financial advice.",
+    inputSchema: {
+      type: "object",
+      required: ["mints"],
+      properties: {
+        mints: {
+          type: "array",
+          minItems: 1,
+          items: { type: "string" },
+          description: "Base58 Solana SPL token mint addresses. Duplicates are ignored by the API.",
+        },
+        fresh: {
+          type: "boolean",
+          description: "Skip the 30-minute cache and attempt live checks, subject to the key's live quota.",
           default: false,
         },
       },
@@ -272,7 +295,7 @@ function toolResultFromResponse(res) {
   return { isError: true, content: [{ type: "text", text: formatApiError(res || {}) }] };
 }
 
-async function fetchJsonOnce(url, useAuth, timeoutMs) {
+async function fetchJsonOnce(url, useAuth, timeoutMs, options = {}) {
   const headers = { "User-Agent": "curvecheck-mcp/0.1.2", Accept: "application/json" };
   const apiKey = getApiKey();
   if (useAuth) {
@@ -292,10 +315,18 @@ async function fetchJsonOnce(url, useAuth, timeoutMs) {
     headers.Authorization = `Bearer ${apiKey}`;
   }
 
+  const method = String(options.method || "GET").toUpperCase();
+  const init = { method, headers, signal: undefined };
+  if (options.body !== undefined) {
+    headers["Content-Type"] = "application/json";
+    init.body = typeof options.body === "string" ? options.body : JSON.stringify(options.body);
+  }
+
   const ctrl = new AbortController();
+  init.signal = ctrl.signal;
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
-    const res = await fetch(url, { headers, signal: ctrl.signal });
+    const res = await fetch(url, init);
     const text = await res.text();
     let parsed;
     try {
@@ -342,7 +373,7 @@ async function fetchJsonOnce(url, useAuth, timeoutMs) {
 export async function fetchJson(url, useAuth = false, options = {}) {
   const timeoutMs = getRequestTimeoutMs();
   const sleeper = typeof options.sleep === "function" ? options.sleep : sleep;
-  const first = await fetchJsonOnce(url, useAuth, timeoutMs);
+  const first = await fetchJsonOnce(url, useAuth, timeoutMs, options);
   if (first.status !== 503) return first;
 
   const headerWaitMs = parseRetryAfterMs(first.retry_after);
@@ -363,7 +394,7 @@ export async function fetchJson(url, useAuth = false, options = {}) {
   }
 
   if (waitMs > 0) await sleeper(waitMs);
-  const second = await fetchJsonOnce(url, useAuth, timeoutMs);
+  const second = await fetchJsonOnce(url, useAuth, timeoutMs, options);
   if (second.ok) return { ...second, retried: true };
   return {
     ...second,
@@ -383,6 +414,25 @@ export async function callTool(name, args = {}, fetcher = fetchJson) {
     const qs = args.fresh && useV1 ? "?fresh=1" : "";
     const url = useV1 ? `${getBaseUrl()}/api/v1/tokens/${mint}/risk${qs}` : `${getBaseUrl()}/api/check/${mint}`;
     const res = await fetcher(url, useV1);
+    return toolResultFromResponse(res);
+  }
+
+  if (name === "curvecheck_token_risk_batch") {
+    if (!getApiKey()) {
+      return {
+        isError: true,
+        content: [{
+          type: "text",
+          text: "CurveCheck requires an API key for this tool. Set CURVECHECK_API_KEY from https://curvecheck.net/account?tab=api.",
+        }],
+      };
+    }
+    const mints = Array.isArray(args.mints) ? args.mints.map((m) => String(m || "").trim()).filter(Boolean) : [];
+    if (!mints.length) {
+      return { isError: true, content: [{ type: "text", text: "mints must be a non-empty array of Solana mint addresses." }] };
+    }
+    const url = `${getBaseUrl()}/api/v1/tokens/risk/batch`;
+    const res = await fetcher(url, true, { method: "POST", body: { mints, fresh: Boolean(args.fresh) } });
     return toolResultFromResponse(res);
   }
 

@@ -46,6 +46,7 @@ On HTTP 503 the client retries once and honours `Retry-After` (delay-seconds or 
 | Tool | Endpoint | Auth |
 |---|---|---|
 | `curvecheck_token_risk` | `GET /api/v1/tokens/{mint}/risk` (falls back to `/api/check/{mint}` if no key set) | Optional (`CURVECHECK_API_KEY` recommended) |
+| `curvecheck_token_risk_batch` | `POST /api/v1/tokens/risk/batch` | Requires `CURVECHECK_API_KEY` |
 | `curvecheck_token_events` | `GET /api/v1/tokens/{mint}/events` | Requires `CURVECHECK_API_KEY` |
 | `curvecheck_api_usage` | `GET /api/v1/usage` | Requires `CURVECHECK_API_KEY` |
 
@@ -58,7 +59,9 @@ CurveCheck has two HTTP APIs:
 - **Public API (no key):** `GET https://curvecheck.net/api/check/{mint}` returns the free check as JSON.
 - **B2B API v1 (Bearer key):** `/api/v1/...` endpoints. Send the key as `Authorization: Bearer <key>` from server-side code. Keys are created at https://curvecheck.net/account?tab=api.
 
-`curvecheck_token_risk` uses the B2B endpoint when `CURVECHECK_API_KEY` is set and falls back to the public endpoint when it is not. `curvecheck_token_events` and `curvecheck_api_usage` need a key.
+`curvecheck_token_risk` uses the B2B endpoint when `CURVECHECK_API_KEY` is set and falls back to the public endpoint when it is not. `curvecheck_token_risk_batch`, `curvecheck_token_events` and `curvecheck_api_usage` need a key.
+
+`curvecheck_token_risk_batch` posts `{"mints":[...],"fresh":false}` to `/api/v1/tokens/risk/batch` with the configured Bearer key. There is no keyless batch path. Free and Partner trial keys accept at most 10 unique mints; Partner keys accept 20. Each result item has `status` `cached`, `live`, `quota_exceeded`, or `invalid`. Live batch calls can take up to about 25 seconds; raise `CURVECHECK_TIMEOUT_MS` if the default 15 second timeout is too short.
 
 When the API includes Token-2022 mint data, `curvecheck_token_risk` passes it through unchanged:
 

@@ -77,6 +77,7 @@ assert.equal(init.result.serverInfo.name, "curvecheck-mcp");
 
 const list = await handleRpc({ jsonrpc: "2.0", id: 2, method: "tools/list" });
 assert.equal(list.result.tools.length, TOOLS.length);
+assert.ok(TOOLS.some((tool) => tool.name === "curvecheck_token_risk_batch"));
 
 // Invalid mint rejected before network call
 let called = false;
@@ -443,6 +444,113 @@ try {
   assert.equal(lines[1].result.tools.length, TOOLS.length);
 } finally {
   fs.rmSync(tmpDir, { recursive: true, force: true });
+}
+
+// Batch tool requires a key and POSTs to the keyed batch endpoint
+{
+  const prev = process.env.CURVECHECK_API_KEY;
+  delete process.env.CURVECHECK_API_KEY;
+  try {
+    let called = false;
+    const missing = await callTool(
+      "curvecheck_token_risk_batch",
+      { mints: [SAMPLE_MINT] },
+      async () => {
+        called = true;
+        return { ok: true, status: 200, body: {} };
+      },
+    );
+    assert.equal(missing.isError, true);
+    assert.equal(called, false);
+    assert.match(missing.content[0].text, /CURVECHECK_API_KEY/);
+  } finally {
+    if (prev == null) delete process.env.CURVECHECK_API_KEY;
+    else process.env.CURVECHECK_API_KEY = prev;
+  }
+}
+
+{
+  const prev = process.env.CURVECHECK_API_KEY;
+  process.env.CURVECHECK_API_KEY = "cc_free_test_key";
+  try {
+    const seen = [];
+    const result = await callTool(
+      "curvecheck_token_risk_batch",
+      { mints: [SAMPLE_MINT, SAMPLE_MINT], fresh: true },
+      async (url, useAuth, options = {}) => {
+        seen.push({ url, useAuth, options });
+        return {
+          ok: true,
+          status: 200,
+          body: {
+            api_version: "v1",
+            results: [{ mint: SAMPLE_MINT, status: "cached", result: { mint_extensions: SAMPLE_MINT_EXTENSIONS } }],
+          },
+        };
+      },
+    );
+    assert.equal(result.isError, false);
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0].useAuth, true);
+    assert.match(seen[0].url, /\/api\/v1\/tokens\/risk\/batch$/);
+    assert.equal(seen[0].options.method, "POST");
+    assert.deepEqual(seen[0].options.body, { mints: [SAMPLE_MINT, SAMPLE_MINT], fresh: true });
+    const body = parseToolJson(result.content[0].text);
+    assert.equal(body.results[0].status, "cached");
+  } finally {
+    if (prev == null) delete process.env.CURVECHECK_API_KEY;
+    else process.env.CURVECHECK_API_KEY = prev;
+  }
+}
+
+{
+  const prev = process.env.CURVECHECK_API_KEY;
+  process.env.CURVECHECK_API_KEY = "cc_free_test_key";
+  try {
+    const empty = await callTool("curvecheck_token_risk_batch", { mints: [] }, async () => {
+      throw new Error("batch tool should reject an empty mints list before the network call");
+    });
+    assert.equal(empty.isError, true);
+    assert.match(empty.content[0].text, /non-empty array/);
+  } finally {
+    if (prev == null) delete process.env.CURVECHECK_API_KEY;
+    else process.env.CURVECHECK_API_KEY = prev;
+  }
+}
+
+{
+  const prevKey = process.env.CURVECHECK_API_KEY;
+  process.env.CURVECHECK_API_KEY = "cc_free_test_key";
+  try {
+    await withServer((req, res) => {
+      let raw = "";
+      req.on("data", (chunk) => {
+        raw += chunk;
+      });
+      req.on("end", () => {
+        assert.equal(req.method, "POST");
+        assert.equal(req.url, "/api/v1/tokens/risk/batch");
+        assert.equal(req.headers.authorization, "Bearer cc_free_test_key");
+        assert.deepEqual(JSON.parse(raw), { mints: [SAMPLE_MINT], fresh: false });
+        json(res, 200, { api_version: "v1", results: [{ mint: SAMPLE_MINT, status: "live" }] });
+      });
+    }, async (base) => {
+      const prevBase = process.env.CURVECHECK_BASE_URL;
+      process.env.CURVECHECK_BASE_URL = base;
+      try {
+        const result = await callTool("curvecheck_token_risk_batch", { mints: [SAMPLE_MINT] });
+        assert.equal(result.isError, false);
+        const body = parseToolJson(result.content[0].text);
+        assert.equal(body.results[0].status, "live");
+      } finally {
+        if (prevBase == null) delete process.env.CURVECHECK_BASE_URL;
+        else process.env.CURVECHECK_BASE_URL = prevBase;
+      }
+    });
+  } finally {
+    if (prevKey == null) delete process.env.CURVECHECK_API_KEY;
+    else process.env.CURVECHECK_API_KEY = prevKey;
+  }
 }
 
 console.log("curvecheck-mcp offline tests PASSED");
