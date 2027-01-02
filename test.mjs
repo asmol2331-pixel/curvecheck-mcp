@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import {
   callTool,
+  DEFAULT_503_RETRY_BACKOFF_MS,
   fetchJson,
   formatApiError,
   handleRpc,
@@ -152,6 +153,32 @@ assert.equal(parseRetryAfterMs("not-a-date"), null);
     assert.equal(res.ok, true);
     assert.equal(res.status, 200);
     assert.equal(res.body.risk_score, 12);
+  });
+}
+
+// 503 without Retry-After waits the default backoff, then retries once
+{
+  let hits = 0;
+  const waits = [];
+  await withServer((_req, res) => {
+    hits += 1;
+    if (hits === 1) {
+      json(res, 503, { error: "busy", message: "try again" });
+      return;
+    }
+    json(res, 200, { mint: SAMPLE_MINT, risk_score: 12 });
+  }, async (base) => {
+    const started = Date.now();
+    const res = await fetchJson(`${base}/check`, false, {
+      sleep: async (ms) => {
+        waits.push(ms);
+      },
+    });
+    assert.equal(hits, 2);
+    assert.equal(res.ok, true);
+    assert.deepEqual(waits, [DEFAULT_503_RETRY_BACKOFF_MS]);
+    assert.equal(DEFAULT_503_RETRY_BACKOFF_MS, 1500);
+    assert.ok(Date.now() - started < 1000, "injectable sleep should keep the missing Retry-After test fast");
   });
 }
 

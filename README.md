@@ -39,7 +39,7 @@ Optional reliability settings:
 | `CURVECHECK_TIMEOUT_MS` | `15000` | Per-request timeout for CurveCheck API calls |
 | `CURVECHECK_RETRY_AFTER_CAP_MS` | `10000` | Maximum `Retry-After` wait before the single HTTP 503 retry |
 
-On HTTP 503 the client retries once and honours `Retry-After` (delay-seconds or HTTP-date). If `Retry-After` is longer than the wait cap, it does not wait and returns an error that includes the advertised retry time. HTTP 4xx responses, including 401, 404, and 429, are not retried.
+On HTTP 503 the client retries once and honours `Retry-After` (delay-seconds or HTTP-date). If `Retry-After` is longer than the wait cap, it does not wait and returns an error that includes the advertised retry time. If a 503 has no `Retry-After` header, the client waits about 1.5s before the single retry. HTTP 4xx responses, including 401, 404, and 429, are not retried.
 
 ## Available Tools
 

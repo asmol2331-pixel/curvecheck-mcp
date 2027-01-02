@@ -25,6 +25,7 @@ const SERVER_INFO = { name: "curvecheck-mcp", version: "0.1.2" };
 const PROTOCOL_VERSION = "2024-11-05";
 const DEFAULT_TIMEOUT_MS = 15000;
 const DEFAULT_RETRY_AFTER_CAP_MS = 10000;
+export const DEFAULT_503_RETRY_BACKOFF_MS = 1500;
 
 export function getBaseUrl() {
   return (process.env.CURVECHECK_BASE_URL || "https://curvecheck.net").replace(/\/+$/, "");
@@ -338,28 +339,30 @@ async function fetchJsonOnce(url, useAuth, timeoutMs) {
   }
 }
 
-export async function fetchJson(url, useAuth = false) {
+export async function fetchJson(url, useAuth = false, options = {}) {
   const timeoutMs = getRequestTimeoutMs();
+  const sleeper = typeof options.sleep === "function" ? options.sleep : sleep;
   const first = await fetchJsonOnce(url, useAuth, timeoutMs);
   if (first.status !== 503) return first;
 
   const headerWaitMs = parseRetryAfterMs(first.retry_after);
   const bodyWaitSec = retryAfterSecondsFromBody(first.body);
-  const waitMs = headerWaitMs ?? (bodyWaitSec != null ? Math.round(bodyWaitSec * 1000) : 0);
+  const advertisedWaitMs = headerWaitMs ?? (bodyWaitSec != null ? Math.round(bodyWaitSec * 1000) : null);
+  const waitMs = advertisedWaitMs ?? DEFAULT_503_RETRY_BACKOFF_MS;
   const capMs = getRetryAfterCapMs();
 
-  if (waitMs > capMs) {
+  if (advertisedWaitMs != null && advertisedWaitMs > capMs) {
     return {
       ...first,
       ok: false,
       retried: false,
-      retry_wait_ms: waitMs,
+      retry_wait_ms: advertisedWaitMs,
       retry_cap_ms: capMs,
       error_kind: "retry_after_exceeds_cap",
     };
   }
 
-  if (waitMs > 0) await sleep(waitMs);
+  if (waitMs > 0) await sleeper(waitMs);
   const second = await fetchJsonOnce(url, useAuth, timeoutMs);
   if (second.ok) return { ...second, retried: true };
   return {
